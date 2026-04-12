@@ -34,7 +34,6 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 
 	order, err := h.usecase.CreateOrder(req)
 	if err != nil {
-
 		if strings.Contains(err.Error(), "payment service unavailable") {
 			c.JSON(http.StatusServiceUnavailable, gin.H{
 				"error": "payment service is currently unavailable",
@@ -57,7 +56,6 @@ func (h *OrderHandler) ListOrdersByStatus(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -90,7 +88,6 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 
 	order, err := h.usecase.CancelOrder(id)
 	if err != nil {
-
 		if strings.Contains(err.Error(), "cannot cancel") {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return

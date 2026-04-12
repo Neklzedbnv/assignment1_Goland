@@ -1,0 +1,51 @@
+package grpc
+
+import (
+	"context"
+
+	"payment-service/domain"
+	"payment-service/usecase"
+
+	pb "github.com/ap2/pb/paymentpb"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+type PaymentGRPCServer struct {
+	pb.UnimplementedPaymentServiceServer
+	usecase *usecase.PaymentUsecase
+}
+
+func NewPaymentGRPCServer(uc *usecase.PaymentUsecase) *PaymentGRPCServer {
+	return &PaymentGRPCServer{usecase: uc}
+}
+
+func (s *PaymentGRPCServer) ProcessPayment(ctx context.Context, req *pb.PaymentRequest) (*pb.PaymentResponse, error) {
+	if req.GetOrderId() <= 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "order_id must be positive")
+	}
+	if req.GetAmount() <= 0 {
+		return nil, status.Errorf(codes.InvalidArgument, "amount must be positive")
+	}
+	if req.GetItem() == "" {
+		return nil, status.Errorf(codes.InvalidArgument, "item must not be empty")
+	}
+
+	domainReq := domain.CreatePaymentRequest{
+		OrderID: req.GetOrderId(),
+		Amount:  req.GetAmount(),
+		Item:    req.GetItem(),
+	}
+
+	payment, err := s.usecase.ProcessPayment(domainReq)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to process payment: %v", err)
+	}
+
+	return &pb.PaymentResponse{
+		Id:      payment.ID,
+		OrderId: payment.OrderID,
+		Status:  payment.Status,
+	}, nil
+}

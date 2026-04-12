@@ -4,26 +4,28 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net"
 	"os"
 
+	deliveryGrpc "payment-service/delivery/grpc"
+	"payment-service/interceptor"
 	"payment-service/repository"
-	httpTransport "payment-service/transport/http"
 	"payment-service/usecase"
 
-	"github.com/gin-gonic/gin"
+	pb "github.com/ap2/pb/paymentpb"
+
 	_ "github.com/lib/pq"
+	"google.golang.org/grpc"
 )
 
 func main() {
-	
 	dbHost := getEnv("DB_HOST", "localhost")
 	dbPort := getEnv("DB_PORT", "5432")
 	dbUser := getEnv("DB_USER", "postgres")
 	dbPassword := getEnv("DB_PASSWORD", "26120331de")
 	dbName := getEnv("DB_NAME", "payments_db")
-	serverPort := getEnv("SERVER_PORT", "8081")
+	grpcPort := getEnv("GRPC_PORT", "50051")
 
-	
 	dsn := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
 		dbHost, dbPort, dbUser, dbPassword, dbName)
 
@@ -33,28 +35,30 @@ func main() {
 	}
 	defer db.Close()
 
-	
 	if err := db.Ping(); err != nil {
 		log.Fatalf("Failed to ping database: %v", err)
 	}
 	log.Println("Connected to database successfully")
 
-	
 	repo := repository.NewPaymentRepository(db)
 	uc := usecase.NewPaymentUsecase(repo)
-	handler := httpTransport.NewPaymentHandler(uc)
+	grpcHandler := deliveryGrpc.NewPaymentGRPCServer(uc)
 
-	
-	r := gin.Default()
-	handler.RegisterRoutes(r)
+	lis, err := net.Listen("tcp", ":"+grpcPort)
+	if err != nil {
+		log.Fatalf("Failed to listen: %v", err)
+	}
 
-	
-	log.Printf("Payment Service starting on port %s", serverPort)
-	if err := r.Run(":" + serverPort); err != nil {
-		log.Fatalf("Failed to start server: %v", err)
+	s := grpc.NewServer(
+		grpc.UnaryInterceptor(interceptor.UnaryLoggingInterceptor),
+	)
+	pb.RegisterPaymentServiceServer(s, grpcHandler)
+
+	log.Printf("Payment Service gRPC server starting on port %s", grpcPort)
+	if err := s.Serve(lis); err != nil {
+		log.Fatalf("Failed to serve: %v", err)
 	}
 }
-
 
 func getEnv(key, defaultValue string) string {
 	value := os.Getenv(key)

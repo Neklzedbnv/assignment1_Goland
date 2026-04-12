@@ -1,0 +1,64 @@
+name: Protobuf Code Generation
+
+on:
+  push:
+    paths:
+      - 'proto/**'
+  pull_request:
+    paths:
+      - 'proto/**'
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Install protoc
+        run: |
+          PROTOC_VERSION=29.3
+          curl -fsSL "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip" -o protoc.zip
+          sudo unzip -o protoc.zip -d /usr/local bin/protoc
+          sudo unzip -o protoc.zip -d /usr/local 'include/*'
+          rm protoc.zip
+          protoc --version
+
+      - name: Install Go protobuf plugins
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+          echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+
+      - name: Generate protobuf code
+        run: |
+          protoc --proto_path=proto \
+            --go_out=. --go-grpc_out=. \
+            --go_opt=module=github.com/ap2 \
+            --go-grpc_opt=module=github.com/ap2 \
+            proto/*.proto
+
+      - name: Check for uncommitted changes
+        run: |
+          git diff --exit-code pb/ || {
+            echo "::error::Generated protobuf code is out of date. Run protoc locally and commit the changes."
+            exit 1
+          }
+
+      - name: Auto-commit generated code (push only)
+        if: github.event_name == 'push' && failure()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add pb/
+          git commit -m "chore: regenerate protobuf code"
+          git push

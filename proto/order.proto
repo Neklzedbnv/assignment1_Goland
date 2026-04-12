@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package order;
+
+option go_package = "github.com/ap2/pb/orderpb";
+
+service OrderService {
+  rpc SubscribeToOrderUpdates(OrderRequest) returns (stream OrderStatusUpdate);
+}
+
+message OrderRequest {
+  int64 order_id = 1;
+}
+
+message OrderStatusUpdate {
+  int64 order_id = 1;
+  string status = 2;
+  string updated_at = 3;
+}

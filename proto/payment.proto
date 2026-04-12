@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package payment;
+
+option go_package = "github.com/ap2/pb/paymentpb";
+
+service PaymentService {
+  rpc ProcessPayment(PaymentRequest) returns (PaymentResponse);
+}
+
+message PaymentRequest {
+  int64 order_id = 1;
+  int64 amount = 2;
+  string item = 3;
+}
+
+message PaymentResponse {
+  int64 id = 1;
+  int64 order_id = 2;
+  string status = 3;
+}

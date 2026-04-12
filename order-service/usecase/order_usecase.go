@@ -1,14 +1,15 @@
 package usecase
 
 import (
-	"bytes"
-	"encoding/json"
+	"context"
 	"fmt"
-	"net/http"
 	"order-service/domain"
 	"order-service/repository"
+
 	"strings"
 	"time"
+
+	pb "github.com/ap2/pb/paymentpb"
 )
 
 var allowedOrderStatuses = map[string]struct{}{
@@ -19,22 +20,20 @@ var allowedOrderStatuses = map[string]struct{}{
 }
 
 type OrderUsecase struct {
-	repo              *repository.OrderRepository
-	paymentServiceURL string
-	httpClient        *http.Client
+	repo          *repository.OrderRepository
+	paymentClient pb.PaymentServiceClient
+	notifier      *domain.OrderNotifier
 }
 
-func NewOrderUsecase(repo *repository.OrderRepository, paymentServiceURL string) *OrderUsecase {
+func NewOrderUsecase(repo *repository.OrderRepository, paymentClient pb.PaymentServiceClient, notifier *domain.OrderNotifier) *OrderUsecase {
 	return &OrderUsecase{
-		repo:              repo,
-		paymentServiceURL: paymentServiceURL,
-		
-		httpClient: &http.Client{Timeout: 2 * time.Second},
+		repo:          repo,
+		paymentClient: paymentClient,
+		notifier:      notifier,
 	}
 }
 
 func (u *OrderUsecase) CreateOrder(req domain.CreateOrderRequest) (*domain.Order, error) {
-	
 	order := &domain.Order{
 		Item:      req.Item,
 		Quantity:  req.Quantity,
@@ -48,21 +47,23 @@ func (u *OrderUsecase) CreateOrder(req domain.CreateOrderRequest) (*domain.Order
 		return nil, fmt.Errorf("could not create order: %w", err)
 	}
 
+	u.notifier.Publish(order.ID, order.Status)
+
 	totalAmount := order.Price * int64(order.Quantity)
-	paymentReq := domain.PaymentRequest{
-		OrderID: order.ID,
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	paymentResp, err := u.paymentClient.ProcessPayment(ctx, &pb.PaymentRequest{
+		OrderId: order.ID,
 		Amount:  totalAmount,
 		Item:    order.Item,
-	}
-
-	paymentStatus, err := u.callPaymentService(paymentReq)
+	})
 	if err != nil {
-		// payment service is down or something went wrong
-		// we keep the order as Pending, caller should handle 503
 		return order, fmt.Errorf("payment service unavailable: %w", err)
 	}
 
-	if paymentStatus == "Authorized" {
+	if paymentResp.GetStatus() == "Authorized" {
 		order.Status = "Paid"
 	} else {
 		order.Status = "Failed"
@@ -73,38 +74,9 @@ func (u *OrderUsecase) CreateOrder(req domain.CreateOrderRequest) (*domain.Order
 		return order, fmt.Errorf("could not update order status: %w", err)
 	}
 
+	u.notifier.Publish(order.ID, order.Status)
+
 	return order, nil
-}
-
-func (u *OrderUsecase) callPaymentService(req domain.PaymentRequest) (string, error) {
-	
-	body, err := json.Marshal(req)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal payment request: %w", err)
-	}
-
-	resp, err := u.httpClient.Post(
-		u.paymentServiceURL+"/payments",
-		"application/json",
-		bytes.NewBuffer(body),
-	)
-	if err != nil {
-		return "", fmt.Errorf("failed to call payment service: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusCreated {
-		return "", fmt.Errorf("payment service returned status %d", resp.StatusCode)
-	}
-
-	
-	var paymentResp domain.PaymentResponse
-	err = json.NewDecoder(resp.Body).Decode(&paymentResp)
-	if err != nil {
-		return "", fmt.Errorf("failed to decode payment response: %w", err)
-	}
-
-	return paymentResp.Status, nil
 }
 
 func (u *OrderUsecase) GetOrder(id int64) (*domain.Order, error) {
@@ -140,5 +112,6 @@ func (u *OrderUsecase) CancelOrder(id int64) (*domain.Order, error) {
 	}
 
 	order.Status = "Cancelled"
+	u.notifier.Publish(order.ID, order.Status)
 	return order, nil
 }
