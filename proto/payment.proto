@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package payment;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/ap2/pb/paymentpb";
 
 service PaymentService {
@@ -18,4 +20,5 @@ message PaymentResponse {
   int64 id = 1;
   int64 order_id = 2;
   string status = 3;
+  google.protobuf.Timestamp created_at = 4;
 }

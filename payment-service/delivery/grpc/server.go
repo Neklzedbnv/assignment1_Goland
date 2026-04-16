@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type PaymentGRPCServer struct {
@@ -44,8 +45,9 @@ func (s *PaymentGRPCServer) ProcessPayment(ctx context.Context, req *pb.PaymentR
 	}
 
 	return &pb.PaymentResponse{
-		Id:      payment.ID,
-		OrderId: payment.OrderID,
-		Status:  payment.Status,
+		Id:        payment.ID,
+		OrderId:   payment.OrderID,
+		Status:    payment.Status,
+		CreatedAt: timestamppb.New(payment.CreatedAt),
 	}, nil
 }

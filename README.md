@@ -6,6 +6,13 @@
 
 Microservices system migrated from REST to **gRPC** using **Contract-First** approach and **Clean Architecture**.
 
+## Repositories
+
+- **Proto Repository (source .proto files):** [github.com/Neklzedbnv/assignment1_Goland](https://github.com/Neklzedbnv/assignment1_Goland) (branch `grpc-migration`, folder `proto/`)
+- **Generated Code Repository (.pb.go):** [github.com/Neklzedbnv/assignment1_Goland](https://github.com/Neklzedbnv/assignment1_Goland) (branch `grpc-migration`, folder `pb/`)
+
+## Services
+
 - **Order Service** — REST API (Gin, port 8080) + gRPC streaming server (port 50052)
 - **Payment Service** — pure gRPC server (port 50051)
 

@@ -18,16 +18,19 @@ import (
 	pbPayment "github.com/ap2/pb/paymentpb"
 
 	"github.com/gin-gonic/gin"
+	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
 func main() {
+	_ = godotenv.Load()
+
 	dbHost := getEnv("DB_HOST", "localhost")
 	dbPort := getEnv("DB_PORT", "5432")
 	dbUser := getEnv("DB_USER", "postgres")
-	dbPassword := getEnv("DB_PASSWORD", "26120331de")
+	dbPassword := getEnv("DB_PASSWORD", "")
 	dbName := getEnv("DB_NAME", "orders_db")
 	serverPort := getEnv("SERVER_PORT", "8080")
 	grpcPort := getEnv("GRPC_PORT", "50052")

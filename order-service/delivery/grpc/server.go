@@ -1,8 +1,6 @@
 package grpc
 
 import (
-	"time"
-
 	"order-service/domain"
 	"order-service/repository"
 
@@ -10,6 +8,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type OrderGRPCServer struct {
@@ -38,7 +37,7 @@ func (s *OrderGRPCServer) SubscribeToOrderUpdates(req *pb.OrderRequest, stream p
 	if err := stream.Send(&pb.OrderStatusUpdate{
 		OrderId:   order.ID,
 		Status:    order.Status,
-		UpdatedAt: order.CreatedAt.Format(time.RFC3339),
+		UpdatedAt: timestamppb.New(order.CreatedAt),
 	}); err != nil {
 		return err
 	}
@@ -57,7 +56,7 @@ func (s *OrderGRPCServer) SubscribeToOrderUpdates(req *pb.OrderRequest, stream p
 			if err := stream.Send(&pb.OrderStatusUpdate{
 				OrderId:   update.OrderID,
 				Status:    update.Status,
-				UpdatedAt: time.Now().Format(time.RFC3339),
+				UpdatedAt: timestamppb.Now(),
 			}); err != nil {
 				return err
 			}
