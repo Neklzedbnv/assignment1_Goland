@@ -32,11 +32,15 @@ func (s *PaymentGRPCServer) ProcessPayment(ctx context.Context, req *pb.PaymentR
 	if req.GetItem() == "" {
 		return nil, status.Errorf(codes.InvalidArgument, "item must not be empty")
 	}
+	if req.GetCustomerEmail() == "" {
+		return nil, status.Errorf(codes.InvalidArgument, "customer_email must not be empty")
+	}
 
 	domainReq := domain.CreatePaymentRequest{
-		OrderID: req.GetOrderId(),
-		Amount:  req.GetAmount(),
-		Item:    req.GetItem(),
+		OrderID:       req.GetOrderId(),
+		Amount:        req.GetAmount(),
+		Item:          req.GetItem(),
+		CustomerEmail: req.GetCustomerEmail(),
 	}
 
 	payment, err := s.usecase.ProcessPayment(domainReq)
@@ -49,5 +53,19 @@ func (s *PaymentGRPCServer) ProcessPayment(ctx context.Context, req *pb.PaymentR
 		OrderId:   payment.OrderID,
 		Status:    payment.Status,
 		CreatedAt: timestamppb.New(payment.CreatedAt),
+	}, nil
+}
+
+func (s *PaymentGRPCServer) GetPaymentStats(ctx context.Context, req *pb.GetPaymentStatsRequest) (*pb.PaymentStats, error) {
+	stats, err := s.usecase.GetPaymentStats()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to get payment stats: %v", err)
+	}
+
+	return &pb.PaymentStats{
+		TotalCount:      stats.TotalCount,
+		AuthorizedCount: stats.AuthorizedCount,
+		DeclinedCount:   stats.DeclinedCount,
+		TotalAmount:     stats.TotalAmount,
 	}, nil
 }

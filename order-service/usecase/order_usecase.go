@@ -35,11 +35,12 @@ func NewOrderUsecase(repo *repository.OrderRepository, paymentClient pb.PaymentS
 
 func (u *OrderUsecase) CreateOrder(req domain.CreateOrderRequest) (*domain.Order, error) {
 	order := &domain.Order{
-		Item:      req.Item,
-		Quantity:  req.Quantity,
-		Price:     req.Price,
-		Status:    "Pending",
-		CreatedAt: time.Now(),
+		Item:          req.Item,
+		Quantity:      req.Quantity,
+		Price:         req.Price,
+		CustomerEmail: req.CustomerEmail,
+		Status:        "Pending",
+		CreatedAt:     time.Now(),
 	}
 
 	err := u.repo.Create(order)
@@ -55,9 +56,10 @@ func (u *OrderUsecase) CreateOrder(req domain.CreateOrderRequest) (*domain.Order
 	defer cancel()
 
 	paymentResp, err := u.paymentClient.ProcessPayment(ctx, &pb.PaymentRequest{
-		OrderId: order.ID,
-		Amount:  totalAmount,
-		Item:    order.Item,
+		OrderId:       order.ID,
+		Amount:        totalAmount,
+		Item:          order.Item,
+		CustomerEmail: order.CustomerEmail,
 	})
 	if err != nil {
 		return order, fmt.Errorf("payment service unavailable: %w", err)
@@ -114,4 +116,21 @@ func (u *OrderUsecase) CancelOrder(id int64) (*domain.Order, error) {
 	order.Status = "Cancelled"
 	u.notifier.Publish(order.ID, order.Status)
 	return order, nil
+}
+
+func (u *OrderUsecase) GetPaymentStats() (*domain.PaymentStats, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	stats, err := u.paymentClient.GetPaymentStats(ctx, &pb.GetPaymentStatsRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("payment service unavailable: %w", err)
+	}
+
+	return &domain.PaymentStats{
+		TotalCount:      stats.GetTotalCount(),
+		AuthorizedCount: stats.GetAuthorizedCount(),
+		DeclinedCount:   stats.GetDeclinedCount(),
+		TotalAmount:     stats.GetTotalAmount(),
+	}, nil
 }

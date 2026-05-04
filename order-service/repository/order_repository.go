@@ -15,9 +15,9 @@ func NewOrderRepository(db *sql.DB) *OrderRepository {
 }
 
 func (r *OrderRepository) Create(order *domain.Order) error {
-	query := `INSERT INTO orders (item, quantity, price, status, created_at) 
-			  VALUES ($1, $2, $3, $4, $5) RETURNING id`
-	err := r.db.QueryRow(query, order.Item, order.Quantity, order.Price, order.Status, order.CreatedAt).Scan(&order.ID)
+	query := `INSERT INTO orders (item, quantity, price, customer_email, status, created_at)
+			  VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`
+	err := r.db.QueryRow(query, order.Item, order.Quantity, order.Price, order.CustomerEmail, order.Status, order.CreatedAt).Scan(&order.ID)
 	if err != nil {
 		return fmt.Errorf("failed to create order: %w", err)
 	}
@@ -26,8 +26,8 @@ func (r *OrderRepository) Create(order *domain.Order) error {
 
 func (r *OrderRepository) GetByID(id int64) (*domain.Order, error) {
 	order := &domain.Order{}
-	query := `SELECT id, item, quantity, price, status, created_at FROM orders WHERE id = $1`
-	err := r.db.QueryRow(query, id).Scan(&order.ID, &order.Item, &order.Quantity, &order.Price, &order.Status, &order.CreatedAt)
+	query := `SELECT id, item, quantity, price, customer_email, status, created_at FROM orders WHERE id = $1`
+	err := r.db.QueryRow(query, id).Scan(&order.ID, &order.Item, &order.Quantity, &order.Price, &order.CustomerEmail, &order.Status, &order.CreatedAt)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("order not found")
@@ -38,7 +38,7 @@ func (r *OrderRepository) GetByID(id int64) (*domain.Order, error) {
 }
 
 func (r *OrderRepository) ListByStatus(status string) ([]domain.Order, error) {
-	query := `SELECT id, item, quantity, price, status, created_at FROM orders WHERE status = $1 ORDER BY id`
+	query := `SELECT id, item, quantity, price, customer_email, status, created_at FROM orders WHERE status = $1 ORDER BY id`
 	rows, err := r.db.Query(query, status)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list orders by status: %w", err)
@@ -48,7 +48,7 @@ func (r *OrderRepository) ListByStatus(status string) ([]domain.Order, error) {
 	orders := make([]domain.Order, 0)
 	for rows.Next() {
 		var order domain.Order
-		if err := rows.Scan(&order.ID, &order.Item, &order.Quantity, &order.Price, &order.Status, &order.CreatedAt); err != nil {
+		if err := rows.Scan(&order.ID, &order.Item, &order.Quantity, &order.Price, &order.CustomerEmail, &order.Status, &order.CreatedAt); err != nil {
 			return nil, fmt.Errorf("failed to scan order: %w", err)
 		}
 		orders = append(orders, order)

@@ -1,250 +1,224 @@
-# AP2 Assignment 2 — REST to gRPC Migration
+# Event-Driven Microservices with Go, RabbitMQ, and Docker
 
-**Student:** Abzal Bakhtiyarov (Se-2410)
+This project implements an event-driven architecture (EDA) with three microservices:
 
-## About
+- Order Service
+- Payment Service (event producer)
+- Notification Service (event consumer)
 
-Microservices system migrated from REST to **gRPC** using **Contract-First** approach and **Clean Architecture**.
+Core stack:
 
-## Repositories
+- Go (clean architecture style layers)
+- RabbitMQ (broker)
+- PostgreSQL (one DB service with multiple databases)
+- Docker Compose
 
-- **Proto Repository (source .proto files):** [github.com/Neklzedbnv/assignment1_Goland](https://github.com/Neklzedbnv/assignment1_Goland) (branch `grpc-migration`, folder `proto/`)
-- **Generated Code Repository (.pb.go):** [github.com/Neklzedbnv/assignment1_Goland](https://github.com/Neklzedbnv/assignment1_Goland) (branch `grpc-migration`, folder `pb/`)
+## Architecture
 
-## Services
+### Services
 
-- **Order Service** — REST API (Gin, port 8080) + gRPC streaming server (port 50052)
-- **Payment Service** — pure gRPC server (port 50051)
+- Order Service
+  - Exposes REST API for orders.
+  - Calls Payment Service via gRPC to authorize payment.
+  - Stores orders in `orders_db`.
 
-Inter-service communication: **Order → Payment via gRPC** (replaced the old REST call).
+- Payment Service
+  - Exposes gRPC API to process payment.
+  - Persists payments in `payments_db`.
+  - Publishes `payment.completed` event to RabbitMQ after successful payment (`Authorized`).
 
-## Architecture Diagram
+- Notification Service
+  - Subscribes to RabbitMQ queue `payment.completed`.
+  - Implements manual ACK/NACK and idempotency.
+  - Stores processed message IDs and notification logs in `notifications_db`.
 
+### Event Flow (Producer -> Broker -> Consumer)
+
+1. Client creates order via Order Service REST API.
+2. Order Service calls Payment Service gRPC `ProcessPayment`.
+3. Payment Service stores payment.
+4. If payment is `Authorized`, Payment Service publishes JSON event to RabbitMQ with persistent delivery mode.
+5. Notification Service consumes from durable queue `payment.completed` with auto-ack disabled.
+6. Notification Service validates and processes event once (idempotent).
+7. Notification Service ACKs only after successful processing.
+
+## Diagram
+
+```text
+                gRPC
++---------+   ProcessPayment   +-----------+
+|  Order  | -----------------> |  Payment  |
+| Service |                    | Service   |
++----+----+                    +-----+-----+
+     |                               |
+     | REST                          | Publish persistent event
+     |                               v
+     |                       +---------------+
+     |                       |   RabbitMQ    |
+     |                       | exchange:     |
+     |                       | payments.events
+     |                       +-------+-------+
+     |                               |
+     |                      route: payment.completed
+     |                               v
+     |                        +------+------+
+     +----------------------> | Notification |
+                              |   Service    |
+                              +------+------+
+                                     |
+                                     v
+                             notifications_db
+
+orders_db <--- Order Service
+payments_db <--- Payment Service
 ```
-┌─────────────┐         gRPC (ProcessPayment)        ┌──────────────────┐
-│             │ ──────────────────────────────────────>│                  │
-│   Order     │          :50051                       │  Payment         │
-│   Service   │                                       │  Service         │
-│             │  REST API (:8080)                      │                  │
-│  ┌────────┐ │  POST /orders                         │  ┌────────────┐  │
-│  │  Gin   │ │  GET  /orders/:id                     │  │ gRPC Server│  │
-│  └────────┘ │  GET  /orders?status=                  │  └────────────┘  │
-│             │  PATCH /orders/:id/cancel              │                  │
-│  ┌────────┐ │                                       │  ┌────────────┐  │
-│  │ gRPC   │ │  Server-side streaming (:50052)       │  │  usecase   │  │
-│  │ Stream │ │  SubscribeToOrderUpdates              │  └────────────┘  │
-│  └────────┘ │                                       │                  │
-└─────────────┘                                       └──────────────────┘
-       │                                                       │
-       ▼                                                       ▼
-  ┌──────────┐                                          ┌──────────┐
-  │orders_db │                                          │payments_db│
-  └──────────┘                                          └──────────┘
+
+## Reliability and ACK Logic
+
+At-least-once delivery is guaranteed by broker + consumer behavior:
+
+- Durable exchange and queues:
+  - Exchange: `payments.events` (durable)
+  - Main queue: `payment.completed` (durable)
+  - DLQ: `payment.completed.dlq` (durable)
+- Persistent messages:
+  - Producer sets RabbitMQ `DeliveryMode = Persistent`.
+- Manual acknowledgments:
+  - Consumer is started with `autoAck = false`.
+  - `Ack()` is called only after processing logic succeeds.
+  - On failures, message is re-published with retry metadata and original message is ACKed only after successful re-publish.
+  - If re-publish fails, consumer NACKs with requeue.
+
+This means messages are not lost when consumer is offline; RabbitMQ keeps them in durable queues and delivers later.
+
+## Idempotency Strategy
+
+Each event includes `message_id`.
+
+Notification Service uses table `processed_messages`:
+
+- Tries `INSERT INTO processed_messages(message_id) ... ON CONFLICT DO NOTHING`.
+- If insert succeeds: message is first-time, continue processing and write notification record.
+- If insert does nothing: duplicate detected, skip business processing and ACK safely.
+
+This prevents duplicate processing under retries and redeliveries.
+
+## Event Payload
+
+All produced events contain:
+
+- `order_id`
+- `amount`
+- `customer_email`
+- `status`
+- `message_id`
+
+JSON example:
+
+```json
+{
+  "order_id": 101,
+  "amount": 50000,
+  "customer_email": "alice@example.com",
+  "status": "Authorized",
+  "message_id": "c2e4017a-d813-4d28-a796-c890c53f2663"
+}
 ```
 
-## Project Structure (Contract-First)
+## Project Structure
 
-```
-/
-├── go.work                        # Go workspace for local module resolution
-├── proto/                         # Single source of truth for all .proto files
-│   ├── payment.proto
-│   └── order.proto
-├── pb/                            # Shared generated Go code (own Go module)
-│   ├── go.mod
-│   ├── orderpb/
-│   │   ├── order.pb.go
-│   │   └── order_grpc.pb.go
-│   └── paymentpb/
-│       ├── payment.pb.go
-│       └── payment_grpc.pb.go
+```text
+.
+├── docker-compose.yml
+├── docker/
+│   └── postgres/
+│       └── 001_init_databases.sql
 ├── order-service/
-│   ├── .env
-│   ├── cmd/main.go                # Entry point: Gin + gRPC servers, gRPC Payment client
+│   ├── cmd/main.go
 │   ├── delivery/
-│   │   ├── grpc/server.go         # SubscribeToOrderUpdates (streaming)
-│   │   └── http/handler.go        # Gin REST handlers
 │   ├── domain/
-│   │   ├── order.go               # Entities
-│   │   └── notifier.go            # Pub/Sub for real-time order status changes
-│   ├── interceptor/logging.go     # Unary, Stream, Client logging interceptors
-│   ├── repository/order_repository.go
-│   ├── usecase/order_usecase.go   # Business logic (unchanged from Assignment 1)
-│   └── migrations/
+│   ├── repository/
+│   ├── usecase/
+│   ├── migrations/
+│   └── Dockerfile
 ├── payment-service/
-│   ├── .env
-│   ├── cmd/main.go                # Entry point: gRPC server
-│   ├── delivery/grpc/server.go    # ProcessPayment gRPC handler
-│   ├── domain/payment.go
-│   ├── interceptor/logging.go     # Unary logging interceptor
-│   ├── repository/payment_repository.go
-│   ├── usecase/payment_usecase.go # Business logic (unchanged from Assignment 1)
-│   └── migrations/
+│   ├── cmd/main.go
+│   ├── delivery/
+│   ├── domain/
+│   ├── infrastructure/messaging/
+│   ├── repository/
+│   ├── usecase/
+│   ├── migrations/
+│   └── Dockerfile
+├── notification-service/
+│   ├── cmd/main.go
+│   ├── domain/
+│   ├── infrastructure/messaging/
+│   ├── repository/
+│   ├── usecase/
+│   ├── migrations/
+│   └── Dockerfile
+├── proto/
+└── pb/
 ```
 
-## Proto Definitions
+## Run with Docker Compose
 
-### payment.proto
-
-```protobuf
-service PaymentService {
-  rpc ProcessPayment(PaymentRequest) returns (PaymentResponse);
-}
-```
-
-### order.proto
-
-```protobuf
-service OrderService {
-  rpc SubscribeToOrderUpdates(OrderRequest) returns (stream OrderStatusUpdate);
-}
-```
-
-## Protobuf Code Generation
-
-Requires `protoc`, `protoc-gen-go`, `protoc-gen-go-grpc`.
+From repository root:
 
 ```bash
-go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
-go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+docker compose up --build
 ```
 
-Generate shared pb code from project root:
+This starts:
+
+- PostgreSQL
+- RabbitMQ
+- Payment Service
+- Order Service
+- Notification Service
+
+RabbitMQ management UI:
+
+- http://localhost:15672
+- user: `guest`
+- pass: `guest`
+
+## Quick Verification
+
+1. Start stack:
 
 ```bash
-protoc --proto_path=proto \
-  --go_out=. --go-grpc_out=. \
-  --go_opt=module=github.com/ap2 \
-  --go-grpc_opt=module=github.com/ap2 \
-  proto/payment.proto proto/order.proto
+docker compose up --build
 ```
 
-Generated files go into `pb/paymentpb/` and `pb/orderpb/`.
-
-## How to Run
-
-### 1. Set up databases
-
-```sql
-CREATE DATABASE orders_db;
-CREATE DATABASE payments_db;
-```
-
-```bash
-psql -U postgres -d orders_db -f order-service/migrations/001_create_orders.sql
-psql -U postgres -d payments_db -f payment-service/migrations/001_create_payments.sql
-```
-
-### 2. Start Payment Service (gRPC on :50051)
-
-```bash
-cd payment-service
-go run cmd/main.go
-```
-
-### 3. Start Order Service (REST on :8080, gRPC streaming on :50052)
-
-```bash
-cd order-service
-go run cmd/main.go
-```
-
-## API Endpoints
-
-### Order Service — REST (localhost:8080)
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | /orders | Create order (calls Payment via gRPC) |
-| GET | /orders?status=Pending | List orders by status |
-| GET | /orders/:id | Get order by ID |
-| PATCH | /orders/:id/cancel | Cancel order (only if Pending) |
-
-### Order Service — gRPC Streaming (localhost:50052)
-
-| RPC | Description |
-|-----|-------------|
-| `SubscribeToOrderUpdates(OrderRequest)` → `stream OrderStatusUpdate` | Real-time order status updates |
-
-### Payment Service — gRPC (localhost:50051)
-
-| RPC | Description |
-|-----|-------------|
-| `ProcessPayment(PaymentRequest)` → `PaymentResponse` | Process payment for order |
-
-## Testing
-
-### Create an order (REST → triggers gRPC to Payment Service)
+2. Create order:
 
 ```bash
 curl -X POST http://localhost:8080/orders \
   -H "Content-Type: application/json" \
-  -d '{"item": "Laptop", "quantity": 1, "price": 50000}'
+  -d '{
+    "item": "Laptop",
+    "quantity": 1,
+    "price": 50000,
+    "customer_email": "alice@example.com"
+  }'
 ```
 
-### Subscribe to order updates (gRPC streaming via grpcurl)
+3. Observe logs in `notification-service` container:
+   - Successful processing log with `message_id`.
+   - If a duplicate is sent, duplicate is ignored and ACKed.
 
-```bash
-grpcurl -plaintext -d '{"order_id": 1}' \
-  localhost:50052 order.OrderService/SubscribeToOrderUpdates
-```
+## Graceful Shutdown
 
-### Test payment directly (gRPC via grpcurl)
+All services handle `SIGINT`/`SIGTERM` and close resources cleanly:
 
-```bash
-grpcurl -plaintext -d '{"order_id": 1, "amount": 50000, "item": "Laptop"}' \
-  localhost:50051 payment.PaymentService/ProcessPayment
-```
+- gRPC/HTTP servers are gracefully stopped.
+- RabbitMQ channels and connections are closed.
+- Database connections are closed.
 
-### Other REST endpoints
+## Notes
 
-```bash
-curl http://localhost:8080/orders/1
-curl "http://localhost:8080/orders?status=Paid"
-curl -X PATCH http://localhost:8080/orders/1/cancel
-```
-
-## Environment Variables
-
-### Order Service (.env)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| DB_HOST | localhost | Database host |
-| DB_PORT | 5432 | Database port |
-| DB_USER | postgres | Database user |
-| DB_PASSWORD | 26120331de | Database password |
-| DB_NAME | orders_db | Database name |
-| SERVER_PORT | 8080 | REST server port |
-| GRPC_PORT | 50052 | gRPC streaming server port |
-| PAYMENT_SERVICE_ADDR | localhost:50051 | Payment Service gRPC address |
-
-### Payment Service (.env)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| DB_HOST | localhost | Database host |
-| DB_PORT | 5432 | Database port |
-| DB_USER | postgres | Database user |
-| DB_PASSWORD | 26120331de | Database password |
-| DB_NAME | payments_db | Database name |
-| GRPC_PORT | 50051 | gRPC server port |
-
-## Key Design Decisions
-
-- **Contract-First**: all `.proto` files in `/proto/`, generated code in shared `/pb/` module
-- **gRPC replaces REST** for inter-service calls (Order → Payment)
-- **Server-side streaming** for real-time order status updates — no `time.Sleep`, driven by actual DB changes via `OrderNotifier` pub/sub
-- **Clean Architecture preserved**: domain → usecase → delivery (no business logic in handlers)
-- **Interceptors** log method name + duration for every gRPC call (server, stream, client)
-- `int64` for money (avoids floating point errors)
-- Payments with amount > 100000 are automatically declined
-- gRPC error handling with proper `status.Errorf` and `codes` (InvalidArgument, NotFound, Internal)
-
-## Tech Stack
-
-- Go 1.25
-- gRPC + Protocol Buffers (proto3)
-- Gin (REST framework for Order Service)
-- PostgreSQL + lib/pq
-- `go.work` for multi-module workspace
+- Payment -> Notification communication is broker-only (RabbitMQ), no direct HTTP/gRPC.
+- Delivery semantics are at-least-once.
+- Bonus behavior implemented: retry with counter and Dead Letter Queue (`payment.completed.dlq`) after max attempts.

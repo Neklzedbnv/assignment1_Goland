@@ -8,12 +8,23 @@ option go_package = "github.com/ap2/pb/paymentpb";
 
 service PaymentService {
   rpc ProcessPayment(PaymentRequest) returns (PaymentResponse);
+  rpc GetPaymentStats(GetPaymentStatsRequest) returns (PaymentStats);
+}
+
+message GetPaymentStatsRequest {}
+
+message PaymentStats {
+  int64 total_count      = 1;
+  int64 authorized_count = 2;
+  int64 declined_count   = 3;
+  int64 total_amount     = 4;
 }
 
 message PaymentRequest {
   int64 order_id = 1;
   int64 amount = 2;
   string item = 3;
+  string customer_email = 4;
 }
 
 message PaymentResponse {
@@ -22,3 +33,4 @@ message PaymentResponse {
   string status = 3;
   google.protobuf.Timestamp created_at = 4;
 }
+

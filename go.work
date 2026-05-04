@@ -1,7 +1,8 @@
 go 1.25.5
 
 use (
-	./pb
+	./notification-service
 	./order-service
 	./payment-service
+	./pb
 )

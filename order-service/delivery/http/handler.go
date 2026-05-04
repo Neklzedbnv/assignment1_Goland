@@ -23,6 +23,7 @@ func (h *OrderHandler) RegisterRoutes(r *gin.Engine) {
 	r.GET("/orders", h.ListOrdersByStatus)
 	r.GET("/orders/:id", h.GetOrder)
 	r.PATCH("/orders/:id/cancel", h.CancelOrder)
+	r.GET("/payments/stats", h.GetPaymentStats)
 }
 
 func (h *OrderHandler) CreateOrder(c *gin.Context) {
@@ -97,4 +98,18 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, order)
+}
+
+func (h *OrderHandler) GetPaymentStats(c *gin.Context) {
+	stats, err := h.usecase.GetPaymentStats()
+	if err != nil {
+		if strings.Contains(err.Error(), "payment service unavailable") {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "payment service is currently unavailable"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, stats)
 }
